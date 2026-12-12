@@ -1,389 +1,215 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Moon, Sun, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import type { OdyseeVideo } from '../services/odyseeService';
 import { GlassCard } from './GlassCard';
-import { ChevronLeft, ChevronRight, Search, Sun, Moon } from 'lucide-react';
-import { fetchOdyseeVideos, fetchOdyseeViewCounts, sortByPriority, type OdyseeVideo } from '../services/odyseeService';
+import { Featured } from './Featured';
 
-const DESKTOP_VIDEOS_PER_PAGE = 16;
-const TABLET_VIDEOS_PER_PAGE = 12;
-const MOBILE_VIDEOS_PER_PAGE = 5;
-const THUMBNAIL_PRELOAD_TIMEOUT_MS = 10000;
-
-interface PaginationProps {
-  currentPage: number;
-  totalPages: number;
-  onPageChange: (page: number) => void;
-  isDark: boolean;
-}
-
-const Pagination: React.FC<PaginationProps> = ({ currentPage, totalPages, onPageChange, isDark }) => {
-  if (totalPages <= 1) return null;
-
-  const buildPages = (): (number | '...')[] => {
-    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
-    const pages: (number | '...')[] = [];
-    const near = new Set<number>([1, totalPages, currentPage - 1, currentPage, currentPage + 1].filter(p => p >= 1 && p <= totalPages));
-    let prev = 0;
-    for (const page of [...near].sort((a, b) => a - b)) {
-      if (page - prev > 1) pages.push('...');
-      pages.push(page);
-      prev = page;
+function useCoverScroll(playing: boolean) {
+  const [folded, setFolded] = useState(false);
+  useEffect(() => {
+    if (playing) return;
+    let travel = 0,
+      last = 0,
+      y = 0;
+    function move(delta: number) {
+      if (!delta) return;
+      const now = performance.now();
+      if (now - last > 220 || Math.sign(delta) !== Math.sign(travel)) travel = 0;
+      last = now;
+      travel += delta;
+      if (Math.abs(travel) < 12 && !(delta < 0 && scrollY === 0)) return;
+      setFolded(travel > 0);
+      travel = 0;
     }
-    return pages;
-  };
-
-  const pages = buildPages();
-  const btnBase = 'pagination-button flex items-center justify-center w-8 h-8 rounded-md text-xs font-bold transition-colors duration-150 select-none';
-  const btnActive = 'pagination-active';
-  const btnNormal = isDark ? 'pagination-dark' : 'pagination-light';
-  const btnArrow = isDark ? 'pagination-dark' : 'pagination-light';
-  const ellipsisColor = isDark ? 'text-zinc-500' : 'text-zinc-400';
-
-  return (
-    <div className="flex items-center justify-center gap-2">
-      <button
-        className={`${btnBase} ${btnArrow}`}
-        onClick={() => onPageChange(currentPage - 1)}
-        disabled={currentPage === 1}
-        aria-label="Pagina anterior"
-      >
-        <ChevronLeft className="w-3.5 h-3.5" />
-      </button>
-
-      {pages.map((page, idx) =>
-        page === '...' ? (
-          <span key={`ellipsis-${idx}`} className={`w-8 h-8 flex items-center justify-center text-xs ${ellipsisColor}`}>...</span>
-        ) : (
-          <button
-            key={page}
-            className={`${btnBase} ${currentPage === page ? btnActive : btnNormal}`}
-            onClick={() => onPageChange(page as number)}
-          >
-            {page}
-          </button>
-        )
-      )}
-
-      <button
-        className={`${btnBase} ${btnArrow}`}
-        onClick={() => onPageChange(currentPage + 1)}
-        disabled={currentPage === totalPages}
-        aria-label="Pagina siguiente"
-      >
-        <ChevronRight className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
-};
-
-interface PlayerGridProps {
-  isDark?: boolean;
-  revealContent?: boolean;
-  onInitialContentReady?: () => void;
-  onToggleTheme?: () => void;
-}
-
-function preloadImage(src: string): Promise<void> {
-  return new Promise(resolve => {
-    const image = new Image();
-    let settled = false;
-
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      resolve();
-    };
-
-    const timer = window.setTimeout(finish, THUMBNAIL_PRELOAD_TIMEOUT_MS);
-    image.decoding = 'async';
-    image.referrerPolicy = 'no-referrer';
-    image.onload = finish;
-    image.onerror = finish;
-    image.src = src;
-  });
-}
-
-function getVideosPerPage(): number {
-  if (typeof window === 'undefined') return DESKTOP_VIDEOS_PER_PAGE;
-  if (window.innerWidth < 768) return MOBILE_VIDEOS_PER_PAGE;
-  if (window.innerWidth < 1024) return TABLET_VIDEOS_PER_PAGE;
-  return DESKTOP_VIDEOS_PER_PAGE;
-}
-
-async function preloadInitialThumbnails(videos: OdyseeVideo[]) {
-  await Promise.all(videos.slice(0, getVideosPerPage()).map(video => preloadImage(video.thumbnail)));
-}
-
-function getAutoplayEmbedUrl(embedUrl: string): string {
-  try {
-    const url = new URL(embedUrl);
-    url.searchParams.set('autoplay', '1');
-    return url.toString();
-  } catch {
-    return embedUrl.includes('?') ? `${embedUrl}&autoplay=1` : `${embedUrl}?autoplay=1`;
-  }
-}
-
-export const PlayerGrid: React.FC<PlayerGridProps> = ({
-  isDark = true,
-  revealContent = true,
-  onInitialContentReady,
-  onToggleTheme,
-}) => {
-  const [videos, setVideos] = useState<OdyseeVideo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedVideo, setSelectedVideo] = useState<OdyseeVideo | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [initialCardsAnimated, setInitialCardsAnimated] = useState(false);
-  const [pageDirection, setPageDirection] = useState<'next' | 'previous'>('next');
-  const [pageTransitionPhase, setPageTransitionPhase] = useState<'idle' | 'sliding'>('idle');
-  const [outgoingPageVideos, setOutgoingPageVideos] = useState<OdyseeVideo[] | null>(null);
-  const [videosPerPage, setVideosPerPage] = useState(getVideosPerPage);
-
-  useEffect(() => {
-    if (selectedVideo) {
-      document.body.style.overflow = 'hidden';
-      history.pushState({ videoModal: true }, '');
-    } else {
-      document.body.style.overflow = 'auto';
+    function wheel(e: WheelEvent) {
+      if (!e.ctrlKey && !e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX))
+        move(e.deltaY * (e.deltaMode ? 20 : 1));
     }
-    return () => { document.body.style.overflow = 'auto'; };
-  }, [selectedVideo]);
-
-  useEffect(() => {
-    const handlePopState = () => {
-      if (selectedVideo) setSelectedVideo(null);
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [selectedVideo]);
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadVideos = async () => {
-      setLoading(true);
-      try {
-        const data = await fetchOdyseeVideos('@Alis_FX:f');
-        await preloadInitialThumbnails(data);
-        if (isMounted) setVideos(data);
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-          onInitialContentReady?.();
-        }
-      }
-    };
-
-    loadVideos();
-
+    function start(e: TouchEvent) {
+      y = e.touches[0].clientY;
+    }
+    function touch(e: TouchEvent) {
+      if (e.touches.length !== 1) return;
+      const next = e.touches[0].clientY;
+      move(y - next);
+      y = next;
+    }
+    function key(e: KeyboardEvent) {
+      if (e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey) return;
+      if (['Home', 'PageUp', 'ArrowUp'].includes(e.key)) move(-40);
+      if (['End', 'PageDown', 'ArrowDown'].includes(e.key)) move(40);
+    }
+    window.addEventListener('wheel', wheel, { passive: true });
+    window.addEventListener('touchstart', start, { passive: true });
+    window.addEventListener('touchmove', touch, { passive: true });
+    window.addEventListener('keydown', key);
     return () => {
-      isMounted = false;
+      window.removeEventListener('wheel', wheel);
+      window.removeEventListener('touchstart', start);
+      window.removeEventListener('touchmove', touch);
+      window.removeEventListener('keydown', key);
     };
-  }, [onInitialContentReady]);
+  }, [playing]);
+  return folded;
+}
 
+function Player({ video, close }: { video: OdyseeVideo; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    setCurrentPage(1);
-    setOutgoingPageVideos(null);
-    setPageTransitionPhase('idle');
-  }, [searchQuery, videosPerPage]);
-
-  useEffect(() => {
-    const handleResize = () => {
-      setVideosPerPage(getVideosPerPage());
-    };
-
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
   }, []);
-
-
-  const filteredVideos = sortByPriority(
-    videos.filter(v => v.title.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
-
-  const totalPages = Math.max(1, Math.ceil(filteredVideos.length / videosPerPage));
-  const safePage = Math.min(currentPage, totalPages);
-  const pageVideos = filteredVideos.slice((safePage - 1) * videosPerPage, safePage * videosPerPage);
-  const visibleVideoIds = pageVideos.map(video => video.id).join(',');
-
-  useEffect(() => {
-    if (loading || pageVideos.length === 0) return;
-
-    let cancelled = false;
-    fetchOdyseeViewCounts(pageVideos).then(viewCounts => {
-      if (cancelled || Object.keys(viewCounts).length === 0) return;
-
-      setVideos(currentVideos => currentVideos.map(video => (
-        viewCounts[video.id] === undefined
-          ? video
-          : { ...video, view_count: viewCounts[video.id] }
-      )));
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [loading, safePage, visibleVideoIds]);
-
-  const handlePageChange = (page: number) => {
-    if (page === safePage || pageTransitionPhase !== 'idle') return;
-    setPageDirection(page > safePage ? 'next' : 'previous');
-    setOutgoingPageVideos(pageVideos);
-    setPageTransitionPhase('sliding');
-    setCurrentPage(page);
-  };
-
-  const closeModal = () => {
-    if (history.state?.videoModal) history.back();
-    setSelectedVideo(null);
-  };
-
-  const mutedText = isDark ? 'text-white/30' : 'text-gray-500';
-  const shouldAnimateInitialCards = revealContent && !initialCardsAnimated;
-  const cardEntryClass = shouldAnimateInitialCards
-    ? 'grid-entry grid-entry-visible'
-    : initialCardsAnimated
-      ? undefined
-      : 'grid-initial-hidden';
-
-  const renderCards = (items: OdyseeVideo[], animateInitialEntry = false) => {
-    if (items.length === 0) {
-      return (
-        <div className="col-span-full py-20 text-center">
-          <p className={`${mutedText} font-mono text-xs uppercase tracking-widest`}>No videos found.</p>
-        </div>
-      );
-    }
-
-    return items.map((video, idx) => (
-      <div
-        key={video.id}
-        className={animateInitialEntry ? cardEntryClass : undefined}
-        style={animateInitialEntry && shouldAnimateInitialCards ? { animationDelay: `${Math.min(idx * 25, 400)}ms` } : undefined}
-        onAnimationEnd={animateInitialEntry && idx === items.length - 1 ? () => setInitialCardsAnimated(true) : undefined}
-      >
-        <GlassCard
-          title={video.title}
-          thumbnail={video.thumbnail}
-          duration={video.duration}
-          viewCount={video.view_count}
-          onClick={() => setSelectedVideo(video)}
-          priority={idx < 8}
-        />
-      </div>
-    ));
-  };
-
-  const handleOutgoingPageAnimationEnd = (event: React.AnimationEvent<HTMLDivElement>) => {
-    if (event.currentTarget !== event.target) return;
-    setOutgoingPageVideos(null);
-  };
-
-  const handleIncomingPageAnimationEnd = (event: React.AnimationEvent<HTMLDivElement>) => {
-    if (event.currentTarget !== event.target) return;
-    setPageTransitionPhase('idle');
-  };
-
+  const url = new URL(video.embed_url);
+  url.searchParams.set('autoplay', '1');
   return (
-    <div className="max-w-[1920px] mx-auto px-4 sm:px-6 lg:px-8 py-6 md:py-10">
-      <button
-        onClick={onToggleTheme}
-        className={[
-          'fixed top-6 right-4 md:top-10 md:right-6 z-[180]',
-          'w-11 h-11 flex items-center justify-center rounded-lg border transition-colors shrink-0',
-          selectedVideo ? 'theme-toggle-blurred' : '',
-          isDark
-            ? 'bg-zinc-900 border-zinc-700 hover:bg-zinc-800 text-zinc-300 hover:text-white'
-            : 'bg-white border-zinc-300 hover:bg-zinc-50 text-zinc-600 hover:text-zinc-950',
-        ].join(' ')}
-        aria-label="Toggle theme"
-      >
-        {isDark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-      </button>
+    <dialog
+      ref={ref}
+      aria-label={video.title}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <iframe
+        title={video.title}
+        src={url.href}
+        allowFullScreen
+        allow="autoplay; fullscreen; picture-in-picture; clipboard-write; encrypted-media; web-share"
+      />
+      <footer>
+        {video.title}
+        <button onClick={close}>Cerrar</button>
+      </footer>
+    </dialog>
+  );
+}
 
-      <div className={selectedVideo ? 'player-page player-page-blurred' : 'player-page'}>
-
-        <div className="w-full flex items-center gap-3 mb-6 md:mb-8 pr-14 md:pr-16">
-          <div className="relative group/search flex-1">
+interface Props {
+  videos: OdyseeVideo[];
+  counts: Record<string, number | null> | null;
+  light: boolean;
+  toggle: () => void;
+}
+export function PlayerGrid({ videos, counts, light, toggle }: Props) {
+  const [selected, setSelected] = useState<OdyseeVideo | null>(null);
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [outgoing, setOutgoing] = useState<{ items: OdyseeVideo[]; direction: string } | null>(null);
+  const folded = useCoverScroll(!!selected);
+  const [desktop, setDesktop] = useState(() => matchMedia('(min-width:1151px)').matches);
+  useEffect(() => {
+    const mq = matchMedia('(min-width:1151px)');
+    const resize = () => setDesktop(mq.matches);
+    const back = () => setSelected(null);
+    mq.addEventListener('change', resize);
+    window.addEventListener('popstate', back);
+    return () => {
+      mq.removeEventListener('change', resize);
+      window.removeEventListener('popstate', back);
+    };
+  }, []);
+  function play(video: OdyseeVideo) {
+    history.pushState({ videoModal: true }, '');
+    setSelected(video);
+  }
+  function close() {
+    if (history.state?.videoModal) history.back();
+    setSelected(null);
+  }
+  const size = desktop && folded ? 16 : 12;
+  const filtered = videos.filter((v) => v.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const pages = Math.max(1, Math.ceil(filtered.length / size));
+  const current = Math.min(page, pages);
+  const items = filtered.slice((current - 1) * size, current * size);
+  useEffect(() => {
+    if (page !== current) setPage(current);
+  }, [page, current]);
+  function turn(target: number) {
+    if (target === current) return;
+    setOutgoing({ items, direction: target > current ? 'forward' : 'backward' });
+    setPage(target);
+  }
+  function cards(list: OdyseeVideo[]) {
+    return list.map((video) => (
+      <GlassCard key={video.id} video={video} views={counts?.[video.id]} onPlay={() => play(video)} />
+    ));
+  }
+  const numbers = Array.from({ length: pages }, (_, k) => k + 1).filter(
+    (n) => pages <= 5 || n === 1 || n === pages || Math.abs(n - current) <= 1,
+  );
+  return (
+    <main>
+      <header>
+        <label className="search">
+          <Search size={20} />
           <input
-            type="text"
+            type="search"
+            aria-label="Buscar videos"
             placeholder="Buscar videos..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className={[
-              'w-full h-11 pl-4 pr-12 rounded-lg text-sm outline-none transition-colors border',
-              'focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20',
-              isDark
-                ? 'bg-zinc-900 border-zinc-700 text-white placeholder-zinc-500'
-                : 'bg-white border-zinc-300 text-zinc-950 placeholder-zinc-500',
-            ].join(' ')}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(1);
+              setOutgoing(null);
+            }}
           />
-          <Search className={`absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors group-focus-within/search:text-rose-500 ${isDark ? 'text-zinc-500' : 'text-zinc-500'}`} />
-          </div>
-        </div>
-
-        <div inert={selectedVideo ? true : undefined} className={selectedVideo ? 'pointer-events-none select-none' : ''}>
-          <div className="flex items-center justify-center mb-5">
-            <Pagination currentPage={safePage} totalPages={totalPages} onPageChange={handlePageChange} isDark={isDark} />
-          </div>
-
-        {!loading && (
-          <div className="scroll-mt-8">
-            <div className={`grid-page-viewport ${pageTransitionPhase === 'sliding' ? 'grid-page-viewport-clipped' : ''}`}>
-              {outgoingPageVideos && (
-                <div
-                  className={`grid-page grid-page-outgoing grid-page-outgoing-${pageDirection} grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5 lg:gap-6`}
-                  onAnimationEnd={handleOutgoingPageAnimationEnd}
-                >
-                  {renderCards(outgoingPageVideos)}
-                </div>
-              )}
-              <div
-                key={safePage}
-                className={`grid-page ${pageTransitionPhase === 'sliding' ? `grid-page-incoming grid-page-incoming-${pageDirection}` : ''} grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5 lg:gap-6`}
-                onAnimationEnd={pageTransitionPhase === 'sliding' ? handleIncomingPageAnimationEnd : undefined}
+        </label>
+        <button className="icon" aria-label="Cambiar tema" onClick={toggle}>
+          {light ? <Moon size={20} /> : <Sun size={20} />}
+        </button>
+      </header>
+      <Featured videos={videos} counts={counts} folded={folded} playing={!!selected} play={play} />
+      <section>
+        <h2>Explorar videos</h2>
+        <small>
+          {filtered.length} {filtered.length === 1 ? 'video' : 'videos'}
+        </small>
+        {pages > 1 && (
+          <nav aria-label="Páginas">
+            <button aria-label="Anterior" disabled={current === 1} onClick={() => turn(current - 1)}>
+              <ChevronLeft size={20} />
+            </button>
+            {numbers.map((n) => (
+              <button
+                key={n}
+                aria-current={current === n ? 'page' : undefined}
+                className={n === current ? 'on' : ''}
+                onClick={() => turn(n)}
               >
-                {renderCards(pageVideos, true)}
-              </div>
-            </div>
+                {n}
+              </button>
+            ))}
+            <button
+              aria-label="Siguiente"
+              disabled={current === pages}
+              onClick={() => turn(current + 1)}
+            >
+              <ChevronRight size={20} />
+            </button>
+          </nav>
+        )}
+      </section>
+      <div className={'rail ' + (outgoing?.direction ?? '')}>
+        {outgoing && (
+          <div key={'old' + current} className="grid outgoing" inert>
+            {cards(outgoing.items)}
           </div>
         )}
-
-          <div className="flex items-center justify-center mt-10">
-            <Pagination currentPage={safePage} totalPages={totalPages} onPageChange={handlePageChange} isDark={isDark} />
-          </div>
+        <div
+          key={current}
+          className="grid incoming"
+          onAnimationEnd={(e) => {
+            if (e.target === e.currentTarget) setOutgoing(null);
+          }}
+        >
+          {items.length ? cards(items) : <p>Sin resultados.</p>}
         </div>
       </div>
-
-      {selectedVideo && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-6 md:p-8">
-          <div onClick={closeModal} className="video-modal-backdrop" />
-
-          <div className="video-modal max-w-[98vw] sm:max-w-[90vw] md:max-w-[75vw] lg:max-w-[65vw]">
-              <div className="modal-video-shell w-full bg-black overflow-hidden">
-                <iframe
-                  key={selectedVideo.id}
-                  src={getAutoplayEmbedUrl(selectedVideo.embed_url)}
-                  title={selectedVideo.title}
-                  className="modal-video-frame"
-                  allowFullScreen
-                  allow="autoplay; fullscreen; picture-in-picture; clipboard-write; encrypted-media; web-share"
-                  referrerPolicy="no-referrer-when-downgrade"
-                  loading="eager"
-                />
-              </div>
-
-              <div className="video-modal-title w-full px-3 py-3 md:px-4 md:py-4 shrink-0">
-                <h2 className="text-sm md:text-base font-semibold text-white line-clamp-2">
-                  {selectedVideo.title}
-                </h2>
-              </div>
-          </div>
-        </div>
-      )}
-
-    </div>
+      {selected && <Player video={selected} close={close} />}
+    </main>
   );
-};
+}
