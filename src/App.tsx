@@ -1,91 +1,62 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppPreloader } from './components/AppPreloader';
-import { AuraBackground } from './components/AuraBackground';
 import { PlayerGrid } from './components/PlayerGrid';
+import {
+  fetchOdyseeVideos,
+  fetchOdyseeViewCounts,
+  sortByPriority,
+  type OdyseeVideo,
+} from './services/odyseeService';
 
 export default function App() {
-  const [isDark, setIsDark] = useState(() => {
+  const [light, setLight] = useState(() => {
     try {
-      const stored = localStorage.getItem('theme');
-      if (stored) return stored === 'dark';
-      return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true;
+      return localStorage.getItem('theme') === 'light';
     } catch {
-      return true;
+      return false;
     }
   });
-  const [isPreloading, setIsPreloading] = useState(true);
-  const [contentReady, setContentReady] = useState(false);
-  const [revealContent, setRevealContent] = useState(false);
-  const handleInitialContentReady = useCallback(() => {
-    setContentReady(true);
-  }, []);
-
+  const [videos, setVideos] = useState<OdyseeVideo[] | null>(null);
+  const [attempt, retry] = useState(0);
+  const [counts, setCounts] = useState<Record<string, number | null> | null>(null);
   useEffect(() => {
-    window.hideWebflowPreloader?.();
-  }, []);
-
-  useEffect(() => {
-    if (!contentReady) return;
-
-    setIsPreloading(false);
-    const timer = window.setTimeout(() => {
-      setRevealContent(true);
-    }, 220);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [contentReady]);
-
-  useEffect(() => {
-    if (!isPreloading) {
-      document.body.classList.remove('preloading');
-      document.body.style.overflow = 'auto';
-    } else {
-      document.body.classList.add('preloading');
-    }
-
-    return () => {
-      document.body.classList.remove('preloading');
-    };
-  }, [isPreloading]);
-
-  useEffect(() => {
-    if (isDark) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-
+    document.body.className = light ? 'cinema light' : 'cinema';
     try {
-      localStorage.setItem('theme', isDark ? 'dark' : 'light');
-    } catch {
-      // Storage can be blocked in private browsing or restricted embeds.
+      localStorage.setItem('theme', light ? 'light' : 'dark');
+    } catch {}
+  }, [light]);
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      const catalog = sortByPriority(await fetchOdyseeVideos('@Alis_FX:f'));
+      if (cancelled) return;
+      setVideos(catalog);
+      const result: Record<string, number | null> = {};
+      for (let start = 0; start < catalog.length; start += 50) {
+        Object.assign(result, await fetchOdyseeViewCounts(catalog.slice(start, start + 50)));
+        if (cancelled) return;
+      }
+      setCounts(result);
     }
-  }, [isDark]);
-
-  return (
-    <main
-      className={[
-        'app-shell min-h-screen relative',
-        'selection:bg-rose-500/30',
-        'transition-colors duration-150',
-        isDark
-          ? 'bg-app-dark text-zinc-50'
-          : 'bg-app-light text-zinc-950',
-      ].join(' ')}
-    >
-      <AuraBackground />
-      <AppPreloader visible={isPreloading} />
-
-      <div className="relative z-10">
-        <PlayerGrid
-          isDark={isDark}
-          revealContent={revealContent}
-          onInitialContentReady={handleInitialContentReady}
-          onToggleTheme={() => setIsDark(d => !d)}
-        />
-      </div>
-    </main>
-  );
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt]);
+  if (!videos) return <AppPreloader visible />;
+  if (!videos.length)
+    return (
+      <main>
+        <p>No se encontraron videos del canal.</p>
+        <button
+          onClick={() => {
+            setVideos(null);
+            retry((n) => n + 1);
+          }}
+        >
+          Reintentar
+        </button>
+      </main>
+    );
+  return <PlayerGrid videos={videos} counts={counts} light={light} toggle={() => setLight((x) => !x)} />;
 }
