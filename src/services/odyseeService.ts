@@ -3,6 +3,7 @@ export interface OdyseeVideo {
   name: string;
   title: string;
   thumbnail: string;
+  cover?: string;
   duration: string;
   view_count: number | null;
   release_time: string;
@@ -26,7 +27,7 @@ interface OdyseeApiResponse<T> {
   data: T;
 }
 
-const CACHE_KEY = 'odysee_videos_cache_v5';
+const CACHE_KEY = 'odysee_videos_cache_v6';
 const AUTH_TOKEN_KEY = 'odysee_anonymous_auth_token';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const API_TIMEOUT_MS = 15000;

@@ -18,7 +18,7 @@ function getThumbnailUrl(rawThumbnail, claimId) {
   if (!rawThumbnail) return `https://picsum.photos/seed/${claimId}/800/450`;
   if (rawThumbnail.startsWith('https://thumbnails.odycdn.com/')) return rawThumbnail;
   if (/^https?:\/\//i.test(rawThumbnail)) {
-    return `https://thumbnails.odycdn.com/optimize/s:640:360/quality:80/plain/${rawThumbnail}`;
+    return `https://thumbnails.odycdn.com/optimize/s:640:360/quality:85/plain/${rawThumbnail}`;
   }
   return `https://picsum.photos/seed/${claimId}/800/450`;
 }
@@ -28,12 +28,15 @@ function mapClaimToVideo(claim, index) {
   const durationSeconds = metadata.video?.duration || metadata.audio?.duration || 0;
   const claimId = claim.claim_id || claim.name || `unknown-video-${index}`;
   const canonicalPath = getCanonicalPath(claim);
+  const original = metadata.thumbnail?.url || '';
+  const thumbnail = getThumbnailUrl(original, claimId);
 
   return {
     id: claimId,
     name: claim.name || claimId,
     title: metadata.title || 'Untitled',
-    thumbnail: getThumbnailUrl(metadata.thumbnail?.url || '', claimId),
+    thumbnail,
+    cover: original.startsWith('https://thumbs.odycdn.com/') ? original : thumbnail,
     duration: formatDuration(durationSeconds),
     view_count: null,
     release_time: String(claim.meta?.release_time || claim.timestamp || ''),

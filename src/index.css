@@ -429,7 +429,10 @@ body:has(dialog[open]) {
   padding: 0;
   justify-content: center;
 }
-.covers img {
+.covers img:not(.ready):not(.previous-cover) {
+  opacity: 0;
+}
+.covers img.ready {
   animation:
     appear 0.8s ease both,
     pan 7s linear both;
@@ -498,7 +501,7 @@ body:has(dialog[open]) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .covers img {
+  .covers img.ready {
     animation: none;
   }
 }

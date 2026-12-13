@@ -45,24 +45,25 @@ export function Featured({ videos, counts, folded, playing, play }: Props) {
   );
   const items = popular ? top : random;
   const video = items[index];
+  const [failedCovers, setFailedCovers] = useState<Set<string>>(() => new Set());
+  const cover = (item: OdyseeVideo) =>
+    item.cover && !failedCovers.has(item.cover) ? item.cover : item.thumbnail;
+  const src = cover(video);
+  const nextSrc = cover(items[(index + 1) % items.length]);
   const [backdrop, setBackdrop] = useState('');
-  useEffect(() => {
-    const timer = window.setTimeout(() => setBackdrop(video.thumbnail), 850);
-    return () => window.clearTimeout(timer);
-  }, [video.thumbnail]);
   const { name, detail } = splitTitle(video.title);
   const views = counts?.[video.id];
   const step = (delta: number) => setIndex((index + delta + items.length) % items.length);
   useEffect(() => {
     if (hidden || paused || folded || playing || items.length < 2) return;
     const next = new Image();
-    next.src = items[(index + 1) % items.length].thumbnail;
+    next.src = nextSrc;
     const timer = setTimeout(() => {
       if (!popular && index === items.length - 1) setRandom(sample(videos, items));
       setIndex((index + 1) % items.length);
     }, 6000);
     return () => clearTimeout(timer);
-  }, [hidden, paused, folded, playing, index, items, videos, popular]);
+  }, [hidden, paused, folded, playing, index, items, videos, popular, nextSrc]);
   const stopLabel = paused ? 'Reanudar portadas' : 'Detener portadas';
   const topLabel = !counts ? 'Cargando visitas' : top.length ? 'Más vistos' : 'Visitas no disponibles';
   return (
@@ -70,7 +71,19 @@ export function Featured({ videos, counts, folded, playing, play }: Props) {
       <div className="hero">
         <div className="covers">
           {backdrop && <img className="previous-cover" src={backdrop} alt="" />}
-          <img key={video.id} src={video.thumbnail} fetchPriority="high" alt="" />
+          <img
+            key={src}
+            src={src}
+            fetchPriority="high"
+            alt=""
+            onLoad={(event) => event.currentTarget.classList.add('ready')}
+            onAnimationEnd={(event) => {
+              if (event.animationName === 'appear') setBackdrop(src);
+            }}
+            onError={() => {
+              if (src !== video.thumbnail) setFailedCovers((prev) => new Set(prev).add(src));
+            }}
+          />
         </div>
         {items.length > 1 && (
           <>
