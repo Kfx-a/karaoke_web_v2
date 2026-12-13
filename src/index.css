@@ -415,6 +415,22 @@ body:has(dialog[open]) {
   padding: 4px;
   border-radius: 24px;
 }
+@media (hover: hover) and (pointer: fine) {
+  .hero .modes {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .hero:hover .modes,
+  .hero .modes:has(:focus-visible) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero .modes {
+    transition: opacity 200ms ease;
+  }
+}
 .modes button {
   font-size: 13px;
   background: none;
