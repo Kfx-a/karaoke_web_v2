@@ -27,9 +27,11 @@ export function Featured({ videos, counts, folded, playing, play }: Props) {
     const { left, right, top, bottom } = controls.getBoundingClientRect();
     const dx = Math.max(left - event.clientX, 0, event.clientX - right);
     const dy = Math.max(top - event.clientY, 0, event.clientY - bottom);
-    // Keep the entire control strip and its immediate surroundings fully visible.
-    const t = Math.min(1, Math.max(0, (Math.hypot(dx, dy) - 32) / 288));
-    controls.style.setProperty('--proximity', String(1 - t * t * (3 - 2 * t)));
+    // Scale the fade to the farthest corner of this cover, including wide screens.
+    const hero = event.currentTarget.getBoundingClientRect();
+    const range = Math.hypot(left - hero.left, hero.bottom - bottom);
+    const t = Math.min(1, Math.hypot(dx, dy) / Math.max(1, range));
+    controls.style.setProperty('--proximity', String(1 - 0.8 * t));
   }
   const [random, setRandom] = useState(() => {
     const first = videos.find((v) => v.name === 'dat4') ?? videos[0];

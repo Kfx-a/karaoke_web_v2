@@ -429,10 +429,20 @@ body:has(dialog[open]) {
     opacity: 0;
   }
   .hero:hover .modes {
-    opacity: var(--proximity, 0);
+    opacity: var(--proximity, 0.6);
   }
   .hero .modes:hover,
   .hero .modes:has(:focus-visible) {
+    opacity: 1;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and (prefers-reduced-motion: no-preference) {
+  .hero .modes {
+    animation: modes-intro 2.4s ease-in-out;
+  }
+}
+@keyframes modes-intro {
+  0%, 60% {
     opacity: 1;
   }
 }
