@@ -700,9 +700,16 @@ body:has(dialog[open]) {
   }
 }
 @media (max-width: 600px) {
+  .hero .step,
+  .hero .modes {
+    top: 60px;
+  }
+  .hero .modes {
+    right: 50%;
+    transform: translate(50%, -50%);
+  }
   .hero .step {
     width: 38px;
-    top: 31%;
     background: #100d2459;
   }
   .hero .copy {
@@ -728,9 +735,6 @@ body:has(dialog[open]) {
   }
 }
 @media (max-width: 390px) {
-  .hero .step {
-    top: 27%;
-  }
   .hero .copy h1.long {
     font-size: 19px;
   }
@@ -760,12 +764,6 @@ body:has(dialog[open]) {
   .hero .covers img {
     object-position: 62% 0;
     transform-origin: 62% 0;
-  }
-}
-@media (max-width: 600px) {
-  .hero .modes {
-    top: 12%;
-    right: 10px;
   }
 }
 /* Cristal en el selector de portada y el paginador */
