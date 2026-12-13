@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { ChevronLeft, ChevronRight, Shuffle, TrendingUp, Play, Square } from 'lucide-react';
 import type { OdyseeVideo } from '../services/odyseeService';
 import { splitTitle } from './GlassCard';
@@ -20,6 +20,19 @@ interface Props {
   play: (v: OdyseeVideo) => void;
 }
 export function Featured({ videos, counts, folded, playing, play }: Props) {
+  const modes = useRef<HTMLDivElement>(null);
+  function updateProximity(event: PointerEvent<HTMLDivElement>) {
+    const controls = modes.current;
+    if (!controls || event.pointerType !== 'mouse') return;
+    const { left, right, top, bottom } = controls.getBoundingClientRect();
+    const dx = Math.max(left - event.clientX, 0, event.clientX - right);
+    const dy = Math.max(top - event.clientY, 0, event.clientY - bottom);
+    // Scale the fade to the farthest corner of this cover, including wide screens.
+    const hero = event.currentTarget.getBoundingClientRect();
+    const range = Math.hypot(left - hero.left, hero.bottom - bottom);
+    const t = Math.min(1, Math.hypot(dx, dy) / Math.max(1, range));
+    controls.style.setProperty('--proximity', String(1 - 0.8 * t));
+  }
   const [random, setRandom] = useState(() => {
     const first = videos.find((v) => v.name === 'dat4') ?? videos[0];
     return [first, ...sample(videos.filter((v) => v !== first)).slice(0, 4)];
@@ -45,32 +58,50 @@ export function Featured({ videos, counts, folded, playing, play }: Props) {
   );
   const items = popular ? top : random;
   const video = items[index];
+  const [failedCovers, setFailedCovers] = useState<Set<string>>(() => new Set());
+  const cover = (item: OdyseeVideo) =>
+    item.cover && !failedCovers.has(item.cover) ? item.cover : item.thumbnail;
+  const src = cover(video);
+  const nextSrc = cover(items[(index + 1) % items.length]);
   const [backdrop, setBackdrop] = useState('');
-  useEffect(() => {
-    const timer = window.setTimeout(() => setBackdrop(video.thumbnail), 850);
-    return () => window.clearTimeout(timer);
-  }, [video.thumbnail]);
   const { name, detail } = splitTitle(video.title);
   const views = counts?.[video.id];
   const step = (delta: number) => setIndex((index + delta + items.length) % items.length);
   useEffect(() => {
     if (hidden || paused || folded || playing || items.length < 2) return;
     const next = new Image();
-    next.src = items[(index + 1) % items.length].thumbnail;
+    next.src = nextSrc;
     const timer = setTimeout(() => {
       if (!popular && index === items.length - 1) setRandom(sample(videos, items));
       setIndex((index + 1) % items.length);
     }, 6000);
     return () => clearTimeout(timer);
-  }, [hidden, paused, folded, playing, index, items, videos, popular]);
+  }, [hidden, paused, folded, playing, index, items, videos, popular, nextSrc]);
   const stopLabel = paused ? 'Reanudar portadas' : 'Detener portadas';
   const topLabel = !counts ? 'Cargando visitas' : top.length ? 'Más vistos' : 'Visitas no disponibles';
   return (
     <div id="featured" inert={folded} className={folded ? 'folded' : ''}>
-      <div className="hero">
+      <div
+        className="hero"
+        onPointerEnter={updateProximity}
+        onPointerMove={updateProximity}
+        onPointerLeave={() => modes.current?.style.removeProperty('--proximity')}
+      >
         <div className="covers">
           {backdrop && <img className="previous-cover" src={backdrop} alt="" />}
-          <img key={video.id} src={video.thumbnail} fetchPriority="high" alt="" />
+          <img
+            key={src}
+            src={src}
+            fetchPriority="high"
+            alt=""
+            onLoad={(event) => event.currentTarget.classList.add('ready')}
+            onAnimationEnd={(event) => {
+              if (event.animationName === 'appear') setBackdrop(src);
+            }}
+            onError={() => {
+              if (src !== video.thumbnail) setFailedCovers((prev) => new Set(prev).add(src));
+            }}
+          />
         </div>
         {items.length > 1 && (
           <>
@@ -98,7 +129,7 @@ export function Featured({ videos, counts, folded, playing, play }: Props) {
             Reproducir
           </button>
         </div>
-        <div className="modes">
+        <div className="modes" ref={modes}>
           <button
             title="Aleatorio"
             aria-label="Aleatorio"
