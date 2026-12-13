@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { ChevronLeft, ChevronRight, Shuffle, TrendingUp, Play, Square } from 'lucide-react';
 import type { OdyseeVideo } from '../services/odyseeService';
 import { splitTitle } from './GlassCard';
@@ -20,6 +20,17 @@ interface Props {
   play: (v: OdyseeVideo) => void;
 }
 export function Featured({ videos, counts, folded, playing, play }: Props) {
+  const modes = useRef<HTMLDivElement>(null);
+  function updateProximity(event: PointerEvent<HTMLDivElement>) {
+    const controls = modes.current;
+    if (!controls || event.pointerType !== 'mouse') return;
+    const { left, right, top, bottom } = controls.getBoundingClientRect();
+    const dx = Math.max(left - event.clientX, 0, event.clientX - right);
+    const dy = Math.max(top - event.clientY, 0, event.clientY - bottom);
+    // Keep the entire control strip and its immediate surroundings fully visible.
+    const t = Math.min(1, Math.max(0, (Math.hypot(dx, dy) - 32) / 288));
+    controls.style.setProperty('--proximity', String(1 - t * t * (3 - 2 * t)));
+  }
   const [random, setRandom] = useState(() => {
     const first = videos.find((v) => v.name === 'dat4') ?? videos[0];
     return [first, ...sample(videos.filter((v) => v !== first)).slice(0, 4)];
@@ -68,7 +79,12 @@ export function Featured({ videos, counts, folded, playing, play }: Props) {
   const topLabel = !counts ? 'Cargando visitas' : top.length ? 'Más vistos' : 'Visitas no disponibles';
   return (
     <div id="featured" inert={folded} className={folded ? 'folded' : ''}>
-      <div className="hero">
+      <div
+        className="hero"
+        onPointerEnter={updateProximity}
+        onPointerMove={updateProximity}
+        onPointerLeave={() => modes.current?.style.removeProperty('--proximity')}
+      >
         <div className="covers">
           {backdrop && <img className="previous-cover" src={backdrop} alt="" />}
           <img
@@ -111,7 +127,7 @@ export function Featured({ videos, counts, folded, playing, play }: Props) {
             Reproducir
           </button>
         </div>
-        <div className="modes">
+        <div className="modes" ref={modes}>
           <button
             title="Aleatorio"
             aria-label="Aleatorio"
